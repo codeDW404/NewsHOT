@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>NewsHOT · 每日热点播客工作台</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="progress" class="progress" aria-hidden="true"><span></span></div>
+
+<aside class="sidebar" aria-label="工作台导航">
+  <div class="side-top">
+    <a class="brand" href="#stage" aria-label="NewsHOT 首页">
+      <svg class="ring" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="42 15"/>
+        <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
+      </svg>
+      <span class="wordmark">News<span class="hot">HOT</span></span>
+    </a>
+    <div class="side-head-actions">
+      <span id="run-status" class="badge" role="status" aria-live="polite">连接中</span>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换深浅主题" title="切换深浅主题">◐</button>
+      <button id="refresh" class="icon-btn" type="button" aria-label="刷新状态" title="刷新状态">↻</button>
+    </div>
+  </div>
+
+  <nav class="side-nav" aria-label="主导航">
+    <div class="side-label">工作台</div>
+    <a href="#stage" class="side-link is-active" data-nav="stage"><span class="nav-icon" aria-hidden="true">◎</span>生成节目</a>
+    <a href="#news" class="side-link" data-nav="news"><span class="nav-icon" aria-hidden="true">▦</span>新闻速览</a>
+    <a href="#sources-panel" class="side-link" data-nav="sources"><span class="nav-icon" aria-hidden="true">☰</span>新闻源</a>
+    <a href="#settings" class="side-link" data-nav="settings"><span class="nav-icon" aria-hidden="true">⚙</span>运行参数</a>
+    <div class="side-sep"></div>
+    <div class="side-label">归档</div>
+    <a href="#archive" class="side-link" data-nav="archive"><span class="nav-icon" aria-hidden="true">▤</span>记录与成品</a>
+  </nav>
+
+  <div class="side-foot">
+    <p class="side-note">每日热点 · 中文双人播客</p>
+    <span class="side-host">127.0.0.1:8765</span>
+  </div>
+</aside>
+
+<nav class="mobile-tabs" aria-label="主导航">
+  <a href="#stage" data-nav="stage" class="is-active">制作</a>
+  <a href="#news" data-nav="news">速览</a>
+  <a href="#sources-panel" data-nav="sources">信源</a>
+  <a href="#settings" data-nav="settings">参数</a>
+  <a href="#archive" data-nav="archive">归档</a>
+</nav>
+
+<main class="page">
+  <section id="stage" class="section stage card" aria-labelledby="stage-title">
+    <div class="section-head">
+      <div class="kicker"><i aria-hidden="true"></i>制作 / MAKE</div>
+      <h1 id="stage-title">生成一期节目</h1>
+      <p>国内 10 条 + 国际 10 条 · 男声播标题，女声播摘要与天气 <span id="today" class="dateline"></span></p>
+    </div>
+    <div class="stage-grid">
+      <div class="controls">
+        <div class="run-grid">
+          <label>时间窗（小时）<input id="run-hours" type="number" min="1" max="168" value="24"></label>
+          <label>入选条数<input id="run-top" type="number" min="2" max="40" value="20"></label>
+          <label>城市<input id="run-city" type="text" placeholder="留空自动定位"></label>
+          <label>输出标记<input id="run-tag" type="text" placeholder="如 demo，避免覆盖正式稿"></label>
+        </div>
+        <div class="toggles">
+          <label class="chip-toggle"><input id="run-demo" type="checkbox"><span>使用内置演示数据</span></label>
+          <label class="chip-toggle"><input id="run-audio" type="checkbox"><span>生成 MP3 音频</span></label>
+          <label class="chip-toggle"><input id="run-translate" type="checkbox" checked><span>标题与摘要中文化</span></label>
+        </div>
+        <div class="run-actions">
+          <button id="generate" class="btn btn-primary" type="button">立即生成 <span aria-hidden="true">→</span></button>
+          <span id="run-message" class="message" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="monitor well">
+        <div class="monitor-bar"><span>LIVE LOG</span><span class="live-dot" aria-hidden="true"></span></div>
+        <pre id="log" class="log">等待任务…</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="news" class="section card news-section" aria-labelledby="news-title">
+    <div class="panel-head">
+      <div><h2 id="news-title">新闻速览</h2><span class="sub">最近一期入选新闻 · 点击标题打开原文</span></div>
+      <span id="news-meta" class="badge">暂无数据</span>
+    </div>
+    <div class="player-bar well">
+      <audio id="audio-player" controls preload="none" aria-label="播客音频播放器"></audio>
+      <span id="audio-hint" class="sub">生成 MP3 后可在浏览器重听；默认也会用本机播放器自动播放</span>
+    </div>
+    <div id="news-groups" class="news-groups">加载中…</div>
+  </section>
+
+  <div class="group-label"><span class="kicker"><i aria-hidden="true"></i>工作台 / DESK</span></div>
+  <div class="columns">
+    <section id="sources-panel" class="section card" aria-labelledby="sources-title">
+      <div class="panel-head">
+        <div><h2 id="sources-title">新闻源</h2><span class="sub">17 家媒体，勾选后参与下一次采集</span></div>
+        <span id="source-count" class="badge">0 / 17</span>
+      </div>
+      <div id="sources" class="source-list">加载中…</div>
+    </section>
+
+    <section id="settings" class="section card" aria-labelledby="settings-title">
+      <div class="panel-head">
+        <div><h2 id="settings-title">运行参数</h2><span class="sub">保存后对下一次生成生效</span></div>
+      </div>
+      <div class="settings-grid">
+        <label>时间窗（小时）<input id="set-hours" type="number" min="1" max="168"></label>
+        <label>入选条数<input id="set-top" type="number" min="2" max="40"></label>
+        <label>国内条数<input id="set-domestic" type="number" min="1" max="20"></label>
+        <label>国际条数<input id="set-international" type="number" min="1" max="20"></label>
+        <label>定位模式<select id="set-weather-mode"><option value="auto">IP 自动定位</option><option value="fixed">固定城市</option></select></label>
+        <label>固定城市<input id="set-city" type="text"></label>
+        <label>定时时刻<input id="set-schedule-time" type="text" placeholder="HH:MM"></label>
+      </div>
+      <div class="toggles">
+        <label class="chip-toggle"><input id="set-translate" type="checkbox"><span>中文化</span></label>
+        <label class="chip-toggle"><input id="set-audio" type="checkbox"><span>默认生成音频</span></label>
+        <label class="chip-toggle"><input id="set-auto-play" type="checkbox"><span>生成后自动播放</span></label>
+        <label class="chip-toggle"><input id="set-schedule" type="checkbox"><span>启用每日定时</span></label>
+        <label class="chip-toggle"><input id="set-autostart" type="checkbox"><span>开机自启动</span></label>
+      </div>
+      <p class="sub schedule-note">定时时刻是「开始生成」的时间，约等待 3 分钟后自动播放播客；软件需保持打开。</p>
+      <p class="sub autostart-note">开机自启动会在登录后后台静默运行本软件，不弹浏览器，到点自动生成并播放。<span id="autostart-message" class="message" role="status" aria-live="polite"></span></p>
+      <div class="run-actions">
+        <button id="save-settings" class="btn btn-primary" type="button">保存参数</button>
+        <span id="settings-message" class="message" role="status" aria-live="polite"></span>
+      </div>
+    </section>
+  </div>
+
+  <div id="archive" class="archive">
+    <div class="group-label"><span class="kicker"><i aria-hidden="true"></i>归档 / ARCHIVE</span></div>
+    <div class="columns">
+      <section class="section card" aria-labelledby="runs-title">
+        <div class="panel-head">
+          <div><h2 id="runs-title">运行记录</h2><span class="sub">最近 20 次</span></div>
+        </div>
+        <div id="runs" class="runs">加载中…</div>
+      </section>
+      <section class="section card" aria-labelledby="files-title">
+        <div class="panel-head">
+          <div><h2 id="files-title">结果文件</h2><span class="sub">脚本在线查看 · 音频下载</span></div>
+        </div>
+        <div id="files" class="files">加载中…</div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<button id="back-top" class="back-top" type="button" aria-label="回到顶部">↑</button>
+<script src="/static/app.js"></script>
+</body>
+</html>

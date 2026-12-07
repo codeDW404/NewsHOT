@@ -1,0 +1,9 @@
+feedparser
+requests
+pyyaml
+python-dotenv
+edge-tts
+imageio-ffmpeg
+fastapi
+uvicorn
+httpx

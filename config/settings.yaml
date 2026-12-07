@@ -1,0 +1,56 @@
+# MVP 运行参数
+lookback_hours: 24
+top_n: 20
+domestic_count: 10  # 国内新闻固定条数，先播
+international_count: 10  # 国际新闻固定条数，后播
+min_score: 2
+max_per_source: 6       # 同一家媒体最多入选条数；0 表示不限制
+
+classifier:
+  mode: rule            # rule | llm；llm 需填写下方凭证才生效
+  block_entertainment: true
+  llm:
+    enabled: false
+    base_url: ""
+    api_key_env: LLM_API_KEY
+    model: "moonshot-v1-8k"
+    timeout: 20
+
+article_fetch:
+  enabled: true         # 只有标题的条目尝试抓取原文 description
+  timeout: 8
+  max_items: 10
+
+translator:
+  enabled: true  # 英文新闻中文化；false 则保留原文
+  provider: mymemory    # mymemory（免费接口，默认） | ollama（本地 9B 模型）
+  source_lang: en
+  target_lang: zh-CN
+  ollama_base_url: "http://127.0.0.1:11434/v1"
+  ollama_model: index-translate-9b
+  timeout: 20
+
+weather:
+  mode: "auto"  # auto（服务器 IP 定位） | fixed（固定城市）
+  fixed_city: "北京"
+  provider: open-meteo  # open-meteo | openweathermap
+  openweather_api_key_env: OPENWEATHER_API_KEY
+  timeout: 15
+
+podcast:
+  target_minutes: 10
+  min_chars: 200           # 只校验非空，不靠解说凑时长
+  max_chars: 4000
+
+audio:
+  enabled: true  # 打开后调用 Edge TTS 合成双声 MP3
+  auto_play: true  # 生成完成后用本机默认播放器自动播放（定时与立即生成都生效）
+  engine: edge          # edge | indextts
+  edge_voice_a: zh-CN-YunyangNeural    # 男声：专业沉稳（News 类别），音量 +15%
+  edge_voice_b: zh-CN-XiaoxiaoNeural   # 女声：唯一大陆 News 类别女声；压音调+削高频+压缩，向央视播音腔靠拢
+  edge_voice_en_a: en-US-GuyNeural     # 英文男声：英文片段用母语发音，避免中文腔
+  edge_voice_en_b: en-US-JennyNeural   # 英文女声：英文片段用母语发音
+
+scheduler:
+  enabled: true
+  time: "17:34"

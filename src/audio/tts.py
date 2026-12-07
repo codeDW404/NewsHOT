@@ -1,0 +1,242 @@
+"""可选语音合成：Edge TTS 男女双声（默认，零 GPU）或本地 Index_TTS。"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from src.config import DATA_DIR, OUTPUT_DIR
+from src.podcast.script import HOST_FEMALE, HOST_MALE
+from src.processor.sovereignty import normalize_sovereignty
+
+ROLE_RE = re.compile(rf"^({HOST_MALE}|{HOST_FEMALE})[：:]\s*(.*)$")
+MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+# 英文片段：以字母开头，允许内部空格/连字符/点/缩写点，如 Apple Watch、en-US、U.S.
+LATIN_RUN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'\-]*(?:[ .][A-Za-z0-9'\-]+)*")
+
+
+def split_language_segments(text: str) -> list[tuple[str, str]]:
+    """按英文词边界切分播报文本，供不同语种音色分别合成。
+
+    连续英文词（含内部空格与缩写点）归为 "en"，其余归为 "zh"；
+    纯数字、中文标点与中文量词保留在中文片段，由中文音色朗读。
+    """
+    segments: list[tuple[str, str]] = []
+    pos = 0
+    for match in LATIN_RUN_RE.finditer(text or ""):
+        if match.start() > pos:
+            segments.append(("zh", text[pos:match.start()]))
+        segments.append(("en", match.group()))
+        pos = match.end()
+    if pos < len(text or ""):
+        segments.append(("zh", text[pos:]))
+    return [(lang, part) for lang, part in segments if part.strip()]
+
+# 播报音色：男声专业沉稳（News 类别）；女声用 XiaoxiaoNeural——它是 Edge TTS
+# 里唯一标注 News（新闻播报）类别的大陆女声，XiaoyiNeural 属 Cartoon/Novel
+# 才是「甜」的来源。目标听感参考央视新闻播音腔：中低音、克制、字正腔圆。
+# 甜感靠后处理压掉（削高频、压音调、压缩维持力度），不再靠换音色。
+DEFAULT_VOICE_MALE = "zh-CN-YunyangNeural"    # Professional / Reliable / News
+DEFAULT_VOICE_FEMALE = "zh-CN-XiaoxiaoNeural"  # Warm，但唯一大陆 News 女声
+# 英文片段单独用英文母语音色，避免中文音色念英文单词时带中文腔
+DEFAULT_VOICE_EN_MALE = "en-US-GuyNeural"
+DEFAULT_VOICE_EN_FEMALE = "en-US-JennyNeural"
+# 每项为 (语速, 音调, 音量)：女声压低音调进中低音区，音量收敛避免发尖
+VOICE_STYLE = {
+    HOST_MALE: ("-3%", "+0Hz", "+15%"),
+    HOST_FEMALE: ("-5%", "-8Hz", "+0%"),
+}
+
+# 向央视播音腔靠拢的后处理链：
+#   acompressor  压缩动态，让每个字都饱满持续，不忽大忽小（避免软）；
+#   equalizer 200Hz 提升胸腔厚度；
+#   equalizer 3200Hz 由 +2dB 反转为 -4dB——该频段正是「甜脆/发嗲」峰值；
+#   highshelf 6000Hz 衰减，压暗齿音与空气感；
+#   loudnorm 归一化到略低的 -16 LUFS，响度适中不刺耳。
+# 之前 3200Hz 反而 +2dB 是在放大甜感，已纠正。仅对合并成片处理一次。
+HARDEN_FILTER = (
+    "acompressor=threshold=-24dB:ratio=4:attack=10:release=160,"
+    "equalizer=f=200:t=q:w=1.0:g=4,"
+    "equalizer=f=3200:t=q:w=1.0:g=-4,"
+    "highshelf=f=6000:g=-3,"
+    "loudnorm=I=-16:LRA=11:TP=-1.5"
+)
+
+
+async def _edge_tts(text: str, output: str, voice: str,
+                    rate: str = "+0%", pitch: str = "+0Hz",
+                    volume: str = "+0%") -> None:
+    """单段合成；Edge 服务偶发返回空音频时有限重试。"""
+    import edge_tts
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            communicate = edge_tts.Communicate(
+                text, voice, rate=rate, pitch=pitch, volume=volume
+            )
+            await communicate.save(output)
+            if Path(output).stat().st_size > 0:
+                return
+            last_error = RuntimeError("Edge TTS 返回空音频")
+        except Exception as exc:
+            last_error = exc
+        if attempt < 2:
+            await asyncio.sleep(1 + attempt)
+    raise last_error or RuntimeError("Edge TTS 合成失败")
+
+
+def parse_script_turns(script_text: str) -> list[tuple[str, str]]:
+    """把脚本切成 (角色, 纯播报文本)，角色标签不进入语音文本。"""
+    turns: list[tuple[str, str]] = []
+    for raw in script_text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        matched = ROLE_RE.match(line)
+        if matched:
+            role, text = matched.group(1), matched.group(2).strip()
+        else:
+            role, text = HOST_MALE, line
+        # 链接只留在 Markdown 文件里供查看，不进入语音文本
+        text = MARKDOWN_LINK_RE.sub(r"\1", text).strip()
+        text = normalize_sovereignty(text, spoken=True).strip()
+        if text:
+            turns.append((role, text))
+    return turns
+
+
+def _ffmpeg_exe() -> str | None:
+    """优先用 imageio-ffmpeg 自带二进制，其次用系统 PATH。"""
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg")
+
+
+def _concat_mp3(paths: list[Path], output: str) -> None:
+    """合并男女双声片段，并对成片做一次「硬气」后处理。
+
+    后处理失败时降级为原始合并音频，保证不会因滤镜参数问题丢掉播客。
+    """
+    exe = _ffmpeg_exe()
+    if not exe:
+        raise RuntimeError("未找到 ffmpeg，无法合并男女双声片段")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        list_path = Path(tmp) / "concat.txt"
+        merged = str(Path(tmp) / "merged.mp3")
+        lines = []
+        for path in paths:
+            escaped = str(path.as_posix()).replace("'", "'\\''")
+            lines.append(f"file '{escaped}'\n")
+        list_path.write_text("".join(lines), encoding="utf-8")
+        result = subprocess.run(
+            [exe, "-y", "-f", "concat", "-safe", "0", "-i", str(list_path),
+             "-c", "copy", merged],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"音频合并失败：{result.stderr.decode('utf-8', 'replace')[:200]}")
+
+        hardened = subprocess.run(
+            [exe, "-y", "-i", merged, "-af", HARDEN_FILTER,
+             "-c:a", "libmp3lame", "-b:a", "160k", output],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        if hardened.returncode != 0 or not Path(output).is_file() \
+                or Path(output).stat().st_size == 0:
+            # 降级：直接复用原始合并音频
+            subprocess.run([exe, "-y", "-i", merged, "-c", "copy", output],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _edge_tts_dual(turns: list[tuple[str, str]], output: str,
+                   voice_male: str, voice_female: str,
+                   voice_en_male: str = DEFAULT_VOICE_EN_MALE,
+                   voice_en_female: str = DEFAULT_VOICE_EN_FEMALE) -> None:
+    voices = {
+        (HOST_MALE, "zh"): voice_male,
+        (HOST_FEMALE, "zh"): voice_female,
+        (HOST_MALE, "en"): voice_en_male,
+        (HOST_FEMALE, "en"): voice_en_female,
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        paths: list[Path] = []
+        counter = 0
+        for role, text in turns:
+            rate, pitch, volume = VOICE_STYLE[role]
+            for lang, part in split_language_segments(text):
+                segment = Path(tmp) / f"segment-{counter:04d}.mp3"
+                asyncio.run(_edge_tts(part, str(segment), voices[(role, lang)],
+                                      rate, pitch, volume))
+                paths.append(segment)
+                counter += 1
+        if not paths:
+            raise RuntimeError("没有可合成的播报片段")
+        _concat_mp3(paths, output)
+
+
+def _index_tts(text: str, output: str, python_exe: str, cwd: str, voice: str) -> None:
+    """调用本地 Index_TTS；需事先在环境变量中给出解释器与项目目录。"""
+    input_path = DATA_DIR / "tts-input.txt"
+    input_path.write_text(text, encoding="utf-8")
+    # 所有外部可控值经 argv 传入，避免拼进被执行的 Python 源码
+    code = (
+        "import sys\n"
+        "from indextts.infer_v2_5 import IndexTTS2\n"
+        "tts = IndexTTS2(cfg_path='checkpoints/config.yaml', model_dir='checkpoints', "
+        "use_bf16=True, use_cuda_kernel=False)\n"
+        "tts.infer(spk_audio_prompt=sys.argv[1], "
+        "text=open(sys.argv[2], encoding='utf-8').read(), "
+        "lang='ZH', output_path=sys.argv[3])\n"
+    )
+    subprocess.run([python_exe, "-c", code, voice, str(input_path), output],
+                   cwd=cwd, check=True)
+
+
+def synthesize(script_text: str, date_str: str, settings: dict) -> str | None:
+    """按配置生成 MP3；失败时返回 None，不影响脚本交付。"""
+    cfg = settings.get("audio", {})
+    if not cfg.get("enabled", False):
+        return None
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output = str(OUTPUT_DIR / f"podcast-{date_str}.mp3")
+    engine = cfg.get("engine", "edge")
+    turns = parse_script_turns(script_text)
+
+    try:
+        if engine == "edge":
+            if not turns:
+                raise RuntimeError("脚本为空，无可播报内容")
+            _edge_tts_dual(
+                turns, output,
+                cfg.get("edge_voice_a", DEFAULT_VOICE_MALE),
+                cfg.get("edge_voice_b", DEFAULT_VOICE_FEMALE),
+                cfg.get("edge_voice_en_a", DEFAULT_VOICE_EN_MALE),
+                cfg.get("edge_voice_en_b", DEFAULT_VOICE_EN_FEMALE),
+            )
+        elif engine == "indextts":
+            python_exe = os.getenv("INDEXTTS_PYTHON", "")
+            cwd = os.getenv("INDEXTTS_CWD", "")
+            voice = os.getenv("INDEXTTS_VOICE", "examples/voice_01.wav")
+            if not (python_exe and cwd):
+                print("  Index_TTS 未配置 INDEXTTS_PYTHON / INDEXTTS_CWD，跳过音频")
+                return None
+            # 本地引擎只有单一音色，至少不把角色标签读出来
+            plain_text = "\n".join(text for _, text in turns)
+            _index_tts(plain_text, output, python_exe, cwd, voice)
+        else:
+            print(f"  未知语音引擎：{engine}，跳过音频")
+            return None
+    except Exception as exc:
+        print(f"  语音合成失败：{exc}")
+        return None
+
+    return output

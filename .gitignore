@@ -1,0 +1,15 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.egg-info/
+.aws-sam/
+data/
+output/
+.workbuddy/
+*.mp3
+*.log
+*.sqlite3
+.pytest_cache/
+.DS_Store

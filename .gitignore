@@ -9,6 +9,7 @@ data/
 output/
 .workbuddy/
 *.mp3
+!assets/*.mp3
 *.log
 *.sqlite3
 .pytest_cache/

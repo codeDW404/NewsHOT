@@ -497,16 +497,21 @@ class TestDelivery(unittest.TestCase):
         self.assertEqual(DEFAULT_VOICE_FEMALE, "zh-CN-XiaoxiaoNeural")
         self.assertTrue(DEFAULT_VOICE_FEMALE.startswith("zh-CN-"))
         self.assertEqual(VOICE_STYLE[HOST_MALE][2], "+15%")
-        self.assertEqual(VOICE_STYLE[HOST_FEMALE][1], "-8Hz")  # 压进中低音区
-        self.assertEqual(VOICE_STYLE[HOST_FEMALE][2], "+0%")   # 音量收敛避免发尖
+        # 李梓萌式刚强：语速偏快、音调压在中低音区防止回甜、音量提上来补力度
+        self.assertEqual(VOICE_STYLE[HOST_FEMALE][0], "+2%")
+        self.assertEqual(VOICE_STYLE[HOST_FEMALE][1], "-8Hz")
+        self.assertEqual(VOICE_STYLE[HOST_FEMALE][2], "+8%")
         for role in (HOST_MALE, HOST_FEMALE):
             self.assertEqual(len(VOICE_STYLE[role]), 3)
 
     def test_harden_filter_cuts_sweet_highs_and_normalizes_loudness(self):
-        for token in ("acompressor", "equalizer", "highshelf", "loudnorm", "-16"):
+        for token in ("acompressor", "equalizer", "highshelf", "loudnorm", "-14"):
             self.assertIn(token, HARDEN_FILTER)
         # 3.2kHz 甜脆频段必须衰减而非提升，否则是在放大甜感
         self.assertIn("f=3200:t=q:w=1.0:g=-4", HARDEN_FILTER)
+        # 1.5kHz 中频清晰度 + 更强压缩，构成刚强坚硬的播报骨架
+        self.assertIn("f=1500:t=q:w=1.0:g=2", HARDEN_FILTER)
+        self.assertIn("threshold=-20dB:ratio=6", HARDEN_FILTER)
 
     def test_dual_tts_uses_matching_voice_and_style(self):
         calls = []
@@ -524,7 +529,7 @@ class TestDelivery(unittest.TestCase):
             )
         self.assertEqual(calls, [
             ("标题", DEFAULT_VOICE_MALE, "-3%", "+0Hz", "+15%"),
-            ("摘要", DEFAULT_VOICE_FEMALE, "-5%", "-8Hz", "+0%"),
+            ("摘要", DEFAULT_VOICE_FEMALE, "+2%", "-8Hz", "+8%"),
         ])
 
     def test_split_language_segments_by_english_words(self):

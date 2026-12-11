@@ -297,6 +297,37 @@ class TestScheduler(TempMixin, unittest.TestCase):
             self.assertIsNone(Scheduler(manager).check(datetime(2026, 11, 30, 6, 59)))
             mocked.assert_not_called()
 
+    def test_does_not_catch_up_late_at_night(self):
+        """深夜开机不补跑当天晨间定时，避免突然播放错时节目。"""
+        config = {
+            "scheduler.enabled": True, "scheduler.time": "07:00",
+            "lookback_hours": 24, "audio.enabled": True,
+            "translator.enabled": True, "weather.mode": "auto",
+            "weather.fixed_city": "北京",
+        }
+        manager = RunManager()
+        with patch.object(service, "read_settings", return_value=config), \
+             patch.object(manager, "start") as mocked:
+            self.assertIsNone(Scheduler(manager).check(datetime(2026, 12, 11, 23, 59)))
+            mocked.assert_not_called()
+        self.assertEqual(store.get_meta("scheduler.last_fire_key"), "")
+
+    def test_no_dedup_key_when_task_already_running(self):
+        """已有任务在跑时不写去重键，否则本次调度被永久吃掉。"""
+        config = {
+            "scheduler.enabled": True, "scheduler.time": "07:00",
+            "lookback_hours": 24, "audio.enabled": False,
+            "translator.enabled": True, "weather.mode": "auto",
+            "weather.fixed_city": "",
+        }
+        manager = RunManager()
+        with patch.object(service, "read_settings", return_value=config), \
+             patch.object(manager, "start", return_value=None) as mocked:
+            scheduler = Scheduler(manager)
+            self.assertIsNone(scheduler.check(datetime(2026, 12, 11, 7, 5)))
+            self.assertEqual(mocked.call_count, 1)
+        self.assertEqual(store.get_meta("scheduler.last_fire_key"), "")
+
 
 class TestAPI(TempMixin, unittest.TestCase):
     def setUp(self):

@@ -20,6 +20,7 @@ def main() -> None:
     parser.add_argument("--audio", action="store_true", help="生成 MP3 音频")
     parser.add_argument("--no-translate", action="store_true", help="保留英文原文，不执行中文化")
     parser.add_argument("--top", type=int, default=0, help="覆盖入选条数")
+    parser.add_argument("--tag", default="", help="输出文件名后缀标签（小写字母、数字、连字符）")
     args = parser.parse_args()
 
     result = run(
@@ -27,9 +28,11 @@ def main() -> None:
         demo=args.demo,
         use_llm=args.llm,
         city=args.city,
-        audio=args.audio or None,
+        # demo 冒烟默认不合成：未显式 --audio 时传 False，避免离线环境卡在 Edge TTS
+        audio=True if args.audio else (False if args.demo else None),
         top_n=args.top or None,
         translate=not args.no_translate,
+        tag=args.tag,
     )
     print("\n" + "=" * 50)
     print(f"完成：入选 {result['selected']} 条，脚本 {result.get('script_path')}")

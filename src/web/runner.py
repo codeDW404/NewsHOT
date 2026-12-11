@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import traceback
 from contextlib import redirect_stdout
@@ -127,7 +128,11 @@ class Scheduler:
 
     同一天改到更晚的时刻会重新触发一次（满足用户调整定时时间的需求）；
     改到更早的时刻不当天补跑；同一时刻重复检查只触发一次。
+    超过定时时刻 CATCH_UP_HOURS 小时（如深夜才开机）视为错过，不补跑，
+    避免在深夜突然播放本应早上播报的节目。
     """
+
+    CATCH_UP_HOURS = 6
 
     def __init__(self, manager: RunManager, interval: float = 30.0):
         self.manager = manager
@@ -152,7 +157,7 @@ class Scheduler:
             try:
                 self.check()
             except Exception:
-                pass
+                traceback.print_exc(file=sys.stderr)
             self._stop.wait(self.interval)
 
     def check(self, now: datetime | None = None) -> int | None:
@@ -160,16 +165,25 @@ class Scheduler:
         config = service.read_settings()
         if not config["scheduler.enabled"]:
             return None
-        if now.strftime("%H:%M") < config["scheduler.time"]:
-            return None
-        today = now.strftime("%Y-%m-%d")
         fire_time = config["scheduler.time"]
+        matched = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", fire_time or "")
+        if not matched:
+            return None
+        # 用时间差判断而非纯字符串比较，避免深夜启动时误触发当日晨间定时
+        fire_dt = now.replace(hour=int(matched.group(1)), minute=int(matched.group(2)),
+                              second=0, microsecond=0)
+        delayed_minutes = (now - fire_dt).total_seconds() / 60
+        if delayed_minutes < 0:
+            return None  # 还没到今天的定时点
+        if delayed_minutes > self.CATCH_UP_HOURS * 60:
+            return None  # 错过太久（如深夜才开机），跳过当天而不补跑
+
+        today = now.strftime("%Y-%m-%d")
         last_key = store.get_meta("scheduler.last_fire_key", "")
         last_day, _, last_time = last_key.partition("@")
         if last_day == today and fire_time <= last_time:
             # 今天已在此时刻或更晚时刻触发过，不重复
             return None
-        store.set_meta("scheduler.last_fire_key", f"{today}@{fire_time}")
         settings = service.read_settings()
         fixed_city = settings["weather.fixed_city"] if settings["weather.mode"] == "fixed" else ""
         params = {
@@ -179,4 +193,9 @@ class Scheduler:
         }
         if fixed_city:
             params["city"] = fixed_city
-        return self.manager.start(params, trigger="schedule")
+        run_id = self.manager.start(params, trigger="schedule")
+        if run_id is None:
+            # 已有任务在跑：本次没有真正触发，不能写去重键，否则这次调度被永久吃掉
+            return None
+        store.set_meta("scheduler.last_fire_key", f"{today}@{fire_time}")
+        return run_id

@@ -46,25 +46,30 @@ DEFAULT_VOICE_FEMALE = "zh-CN-XiaoxiaoNeural"  # Warm，但唯一大陆 News 女
 # 英文片段单独用英文母语音色，避免中文音色念英文单词时带中文腔
 DEFAULT_VOICE_EN_MALE = "en-US-GuyNeural"
 DEFAULT_VOICE_EN_FEMALE = "en-US-JennyNeural"
-# 每项为 (语速, 音调, 音量)：女声压低音调进中低音区，音量收敛避免发尖
+# 每项为 (语速, 音调, 音量)。目标听感参考央视《新闻联播》女主播李梓萌：
+# 语速偏快、吐字干脆、声音清亮有力、无甜感。Edge TTS 无李梓萌音色，只能用
+# XiaoxiaoNeural（唯一大陆 News 女声）配合后处理向「刚强坚硬」靠拢。
+# 女声：语速由 -5% 提到 +2%（李梓萌节奏快）；音调保持 -8Hz 压在中低音区，
+# 防止回到甜妹高音；音量由 +0% 提到 +8%，补上力度与穿透力。
 VOICE_STYLE = {
     HOST_MALE: ("-3%", "+0Hz", "+15%"),
-    HOST_FEMALE: ("-5%", "-8Hz", "+0%"),
+    HOST_FEMALE: ("+2%", "-8Hz", "+8%"),
 }
 
-# 向央视播音腔靠拢的后处理链：
-#   acompressor  压缩动态，让每个字都饱满持续，不忽大忽小（避免软）；
-#   equalizer 200Hz 提升胸腔厚度；
-#   equalizer 3200Hz 由 +2dB 反转为 -4dB——该频段正是「甜脆/发嗲」峰值；
-#   highshelf 6000Hz 衰减，压暗齿音与空气感；
-#   loudnorm 归一化到略低的 -16 LUFS，响度适中不刺耳。
-# 之前 3200Hz 反而 +2dB 是在放大甜感，已纠正。仅对合并成片处理一次。
+# 向李梓萌式「刚强坚硬」靠拢的后处理链（仅对合并成片处理一次）：
+#   acompressor  ratio 4→6、threshold -24→-20、attack 更快：字字饱满持续、字头有力；
+#   equalizer 200Hz +4dB：保留胸腔厚度，避免发飘；
+#   equalizer 1500Hz +2dB：新增中频清晰度，构成「字正腔圆」的骨架；
+#   equalizer 3200Hz -4dB：保持衰减，该频段是「甜脆/发嗲」峰值，不能放大；
+#   highshelf 6000Hz -3→-1dB：略恢复空气感与金属清脆感（配合低音调不会甜）；
+#   loudnorm I=-16→-14、LRA 11→7：整体更响亮、动态更紧，贴近播报风格。
 HARDEN_FILTER = (
-    "acompressor=threshold=-24dB:ratio=4:attack=10:release=160,"
+    "acompressor=threshold=-20dB:ratio=6:attack=5:release=120,"
     "equalizer=f=200:t=q:w=1.0:g=4,"
+    "equalizer=f=1500:t=q:w=1.0:g=2,"
     "equalizer=f=3200:t=q:w=1.0:g=-4,"
-    "highshelf=f=6000:g=-3,"
-    "loudnorm=I=-16:LRA=11:TP=-1.5"
+    "highshelf=f=6000:g=-1,"
+    "loudnorm=I=-14:LRA=7:TP=-1.5"
 )
 
 

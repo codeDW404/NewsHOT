@@ -123,11 +123,16 @@ def run(hours: int = 24, demo: bool = False, use_llm: bool = False,
     _dump("selected", date_str, selected)
 
     print("[4/6] 获取天气")
-    try:
-        weather = get_weather(settings)
-    except Exception as exc:
-        print(f"  天气模块异常（{exc}），输出不可用提示而不编造数据")
+    if demo:
+        # demo 用内置样例验证流程，不依赖外网天气，离线也能秒级跑完
         weather = unavailable_weather(city or "北京")
+        print("  demo 模式跳过外网天气查询")
+    else:
+        try:
+            weather = get_weather(settings)
+        except Exception as exc:
+            print(f"  天气模块异常（{exc}），输出不可用提示而不编造数据")
+            weather = unavailable_weather(city or "北京")
     print(f"  {weather.city} {weather.condition} {weather.temp_min:.0f}~{weather.temp_max:.0f}℃ "
           f"[_provider={weather.provider}]")
 

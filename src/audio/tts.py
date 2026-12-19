@@ -190,6 +190,8 @@ def _edge_tts_dual(turns: list[tuple[str, str]], output: str,
 def _index_tts(text: str, output: str, python_exe: str, cwd: str, voice: str) -> None:
     """调用本地 Index_TTS；需事先在环境变量中给出解释器与项目目录。"""
     input_path = DATA_DIR / "tts-input.txt"
+    # data/ 被 .gitignore 排除，CI 或新机器首次运行时目录不存在，需先创建
+    input_path.parent.mkdir(parents=True, exist_ok=True)
     input_path.write_text(text, encoding="utf-8")
     # 所有外部可控值经 argv 传入，避免拼进被执行的 Python 源码
     code = (

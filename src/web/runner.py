@@ -111,8 +111,10 @@ class RunManager:
             with redirect_stdout(writer):
                 result = handler.run(**params)
             writer.flush()
-            store.finish_run(run_id, "success", result)
+            # 先完成自动播放等收尾，再标记终态：确保状态变为非 running 时线程已结束，
+            # 否则测试或调用方看到成功后立即清理目录，仍会有后台写入（Linux 上报错）。
             self._auto_play(result, writer)
+            store.finish_run(run_id, "success", result)
         except Exception:
             with redirect_stdout(writer):
                 traceback.print_exc()

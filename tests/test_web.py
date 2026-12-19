@@ -24,7 +24,8 @@ from src.web.runner import RunManager, Scheduler
 
 class TempMixin:
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Linux 上 daemon 线程可能仍在写库，清理时目录非空；ignore 避免跨平台 CI 偶发失败
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.db_path = Path(self.tmp.name) / "web.sqlite3"
         self.feeds_path = Path(self.tmp.name) / "feeds.yaml"
         self.settings_path = Path(self.tmp.name) / "settings.yaml"

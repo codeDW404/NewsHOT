@@ -1,4 +1,4 @@
-"""可选语音合成：Edge TTS 男女双声（默认，零 GPU）或本地 Index_TTS。"""
+"""语音合成：Edge TTS 男女双声、本地 Index-TTS 克隆女声混合双声、或单音色 Index_TTS。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from src.config import DATA_DIR, OUTPUT_DIR
+from src.config import DATA_DIR, OUTPUT_DIR, ROOT
 from src.podcast.script import HOST_FEMALE, HOST_MALE
 from src.processor.sovereignty import normalize_sovereignty
 
@@ -72,6 +72,15 @@ HARDEN_FILTER = (
     "loudnorm=I=-14:LRA=7:TP=-1.5"
 )
 
+# 克隆女声来自真实新闻播报人声，无需再针对 Edge TTS 的甜感做反向削频；
+# 仅做轻度动态控制和播报响度归一化，保留原声的清亮质感。
+CLONE_HARDEN_FILTER = (
+    "acompressor=threshold=-20dB:ratio=3:attack=10:release=150,"
+    "equalizer=f=200:t=q:w=1.0:g=2,"
+    "equalizer=f=1500:t=q:w=1.0:g=1.5,"
+    "loudnorm=I=-14:LRA=9:TP=-1.5"
+)
+
 
 async def _edge_tts(text: str, output: str, voice: str,
                     rate: str = "+0%", pitch: str = "+0Hz",
@@ -124,7 +133,7 @@ def _ffmpeg_exe() -> str | None:
         return shutil.which("ffmpeg")
 
 
-def _concat_mp3(paths: list[Path], output: str) -> None:
+def _concat_mp3(paths: list[Path], output: str, af: str = HARDEN_FILTER) -> None:
     """合并男女双声片段，并对成片做一次「硬气」后处理。
 
     后处理失败时降级为原始合并音频，保证不会因滤镜参数问题丢掉播客。
@@ -150,7 +159,7 @@ def _concat_mp3(paths: list[Path], output: str) -> None:
             raise RuntimeError(f"音频合并失败：{result.stderr.decode('utf-8', 'replace')[:200]}")
 
         hardened = subprocess.run(
-            [exe, "-y", "-i", merged, "-af", HARDEN_FILTER,
+            [exe, "-y", "-i", merged, "-af", af,
              "-c:a", "libmp3lame", "-b:a", "160k", output],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
@@ -185,6 +194,65 @@ def _edge_tts_dual(turns: list[tuple[str, str]], output: str,
         if not paths:
             raise RuntimeError("没有可合成的播报片段")
         _concat_mp3(paths, output)
+
+
+def _hybrid_dual(turns: list[tuple[str, str]], output: str,
+                 voice_male: str = DEFAULT_VOICE_MALE,
+                 voice_en_male: str = DEFAULT_VOICE_EN_MALE,
+                 voice_en_female: str = DEFAULT_VOICE_EN_FEMALE,
+                 ref_wav: Path | None = None, steps: int = 10) -> None:
+    """男声 Edge TTS + 女声中文用本地 Index-TTS 克隆指定人声，按脚本顺序拼接。"""
+    from src.audio import index_bridge
+
+    exe = _ffmpeg_exe()
+    if not exe:
+        raise RuntimeError("未找到 ffmpeg，无法合并片段")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        slots: list[Path] = []
+        clone_jobs: list[tuple[str, Path, Path]] = []
+        for role, text in turns:
+            rate, pitch, volume = VOICE_STYLE[role]
+            for lang, part in split_language_segments(text):
+                idx = len(slots)
+                if role == HOST_FEMALE and lang == "zh":
+                    wav_path = tmp_dir / f"clone-{idx:04d}.wav"
+                    mp3_path = tmp_dir / f"segment-{idx:04d}.mp3"
+                    clone_jobs.append((part, wav_path, mp3_path))
+                    slots.append(mp3_path)
+                else:
+                    voice = voice_male if lang == "zh" else (
+                        voice_en_male if role == HOST_MALE else voice_en_female
+                    )
+                    seg_path = tmp_dir / f"segment-{idx:04d}.mp3"
+                    asyncio.run(_edge_tts(part, str(seg_path), voice, rate, pitch, volume))
+                    slots.append(seg_path)
+
+        if not slots:
+            raise RuntimeError("没有可合成的播报片段")
+
+        if clone_jobs:
+            kwargs = {"steps": steps}
+            if ref_wav is not None:
+                kwargs["ref_wav"] = ref_wav
+            index_bridge.synthesize_batch(
+                [{"text": part, "output": str(wav), "lang": "ZH"}
+                 for part, wav, _ in clone_jobs],
+                **kwargs,
+            )
+            for _, wav_path, mp3_path in clone_jobs:
+                if not wav_path.is_file() or wav_path.stat().st_size == 0:
+                    raise RuntimeError("克隆女声片段为空")
+                conv = subprocess.run(
+                    [exe, "-y", "-i", str(wav_path), "-ar", "24000", "-ac", "1",
+                     "-c:a", "libmp3lame", "-b:a", "160k", str(mp3_path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                )
+                if conv.returncode != 0:
+                    raise RuntimeError(f"克隆片段转码失败：{conv.stderr.decode('utf-8', 'replace')[:200]}")
+
+        _concat_mp3(slots, output, af=CLONE_HARDEN_FILTER)
 
 
 def _index_tts(text: str, output: str, python_exe: str, cwd: str, voice: str) -> None:
@@ -228,6 +296,21 @@ def synthesize(script_text: str, date_str: str, settings: dict) -> str | None:
                 cfg.get("edge_voice_b", DEFAULT_VOICE_FEMALE),
                 cfg.get("edge_voice_en_a", DEFAULT_VOICE_EN_MALE),
                 cfg.get("edge_voice_en_b", DEFAULT_VOICE_EN_FEMALE),
+            )
+        elif engine == "hybrid":
+            ref = cfg.get("clone_ref", "")
+            ref_path = None
+            if ref:
+                ref_path = Path(ref)
+                if not ref_path.is_absolute():
+                    ref_path = ROOT / ref_path
+            _hybrid_dual(
+                turns, output,
+                cfg.get("edge_voice_a", DEFAULT_VOICE_MALE),
+                cfg.get("edge_voice_en_a", DEFAULT_VOICE_EN_MALE),
+                cfg.get("edge_voice_en_b", DEFAULT_VOICE_EN_FEMALE),
+                ref_wav=ref_path,
+                steps=int(cfg.get("clone_steps", 10)),
             )
         elif engine == "indextts":
             python_exe = os.getenv("INDEXTTS_PYTHON", "")

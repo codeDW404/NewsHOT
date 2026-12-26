@@ -46,7 +46,7 @@ class TestVoiceCloneRouting(unittest.TestCase):
         self.assertTrue(all(item["lang"] == "ZH" for item in items))
         self.assertIn("国务院常务会议审议通过政策", items[0]["text"])
         self.assertNotIn("Apple Watch", "".join(item["text"] for item in items))
-        self.assertEqual(kwargs["steps"], 10)
+        self.assertEqual(kwargs["steps"], 25)
 
         # 男声中文 + 男女英文片段走 Edge
         voices = [voice for _, voice in edge_calls]
@@ -60,6 +60,14 @@ class TestVoiceCloneRouting(unittest.TestCase):
     def test_clone_filter_does_not_cut_sweet_highs(self):
         self.assertNotIn("f=3200:t=q:w=1.0:g=-4", tts.CLONE_HARDEN_FILTER)
         self.assertIn("loudnorm", tts.CLONE_HARDEN_FILTER)
+
+    def test_clone_filter_suppresses_diffusion_noise(self):
+        for token in ("highpass", "afftdn", "deesser", "highshelf=f=6000:g=-3"):
+            self.assertIn(token, tts.CLONE_HARDEN_FILTER)
+
+    def test_default_clone_steps_is_official_quality_setting(self):
+        self.assertEqual(tts._hybrid_dual.__defaults__[-1], 25)
+        self.assertEqual(index_bridge.synthesize_batch.__defaults__[-1], 25)
 
     def test_synthesize_hybrid_resolves_relative_ref(self):
         settings = {

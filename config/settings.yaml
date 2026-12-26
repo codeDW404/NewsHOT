@@ -47,7 +47,7 @@ audio:
   auto_play: true  # 生成完成后用本机默认播放器自动播放（定时与立即生成都生效）
   engine: hybrid        # edge（全 Edge 双声） | hybrid（男声 Edge + 女声克隆） | indextts（单音色）
   clone_ref: assets/voice_refs/female_news_01_short.wav  # 视频提取的央视新闻女声参考样本
-  clone_steps: 10       # 克隆扩散步数（10 提速，25 为官方默认更细腻）
+  clone_steps: 25       # 克隆扩散步数（官方默认；低于 20 会明显产生高频杂音，勿为提速调低）
   edge_voice_a: zh-CN-YunyangNeural    # 男声：专业沉稳（News 类别），音量 +15%
   edge_voice_b: zh-CN-XiaoxiaoNeural   # 仅 edge 引擎使用的女声；hybrid 模式由 clone_ref 决定
   edge_voice_en_a: en-US-GuyNeural     # 英文男声：英文片段用母语发音，避免中文腔

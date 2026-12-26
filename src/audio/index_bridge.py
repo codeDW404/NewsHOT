@@ -111,7 +111,7 @@ def synthesize_batch(
     ref_wav: Path = DEFAULT_REF,
     cwd: Path = DEFAULT_CWD,
     python_exe: Path = DEFAULT_PYTHON,
-    steps: int = 10,
+    steps: int = 25,
 ) -> None:
     """一次加载模型，按 items 顺序合成。每项需含 text 与 output（绝对路径）。"""
     if not items:
